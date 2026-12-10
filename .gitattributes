@@ -1,0 +1,6 @@
+# Finales de línea LF en todos los archivos de texto, también en Windows.
+# (Los scripts .sh y los archivos que se montan en contenedores Linux fallan con CRLF.)
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.pdf binary

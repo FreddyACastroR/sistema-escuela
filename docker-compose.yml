@@ -1,0 +1,229 @@
+# ======================================================================================
+# Sistema Escuela · Prueba de concepto (Sistemas Distribuidos, ITSON)
+#
+#   docker compose up --build        (la primera vez tarda: compila 3 servicios e instala Moodle)
+#
+# Cada bloque corresponde a un NODO del diagrama de despliegue. Las redes "-interna" aíslan cada
+# base de datos: solo la alcanza su propia aplicación. En particular, nuestros servicios NO pueden
+# llegar a la base de datos de Moodle; la única vía de integración es su API (Web Services).
+#
+#   Navegador (alumnos/profesores) --HTTP--> moodle :8080
+#   Navegador/celular (tutores)    --HTTP--> app-tutor :8088 --/api--> api-backend
+#   api-backend  --REST--> moodle            adaptador --REST--> moodle
+#   adaptador    --AMQP--> rabbitmq --AMQP--> api-backend (alertas, capturas)
+#                           rabbitmq --AMQP--> adaptador --HTTP--> control-escolar
+# ======================================================================================
+name: sistema-escuela
+
+services:
+
+  # ------------------------------------------------------------------------------------
+  # NODO: Servidor Moodle (existente). Moodle real, sin modificar su código.
+  # ------------------------------------------------------------------------------------
+  moodle-db:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: moodle
+      MARIADB_USER: moodle
+      MARIADB_PASSWORD: ${MOODLE_DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${MOODLE_DB_ROOT_PASSWORD}
+    volumes:
+      - moodle-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      retries: 30
+    networks:
+      - moodle-interna
+
+  moodle:
+    image: oksigenia/moodle:4.5          # Moodle 4.5 LTS
+    restart: unless-stopped
+    depends_on:
+      moodle-db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      # URL con la que alumnos y profesores abren Moodle en el navegador.
+      MOODLE_URL: http://localhost:8080
+      MOODLE_DB_HOST: moodle-db
+      MOODLE_DB_PASSWORD: ${MOODLE_DB_PASSWORD}
+      MOODLE_ADMIN_PASSWORD: ${MOODLE_ADMIN_PASSWORD}
+      MOODLE_SITE_NAME: Secundaria Demo
+      MOODLE_SITE_SHORTNAME: secundaria
+      MOODLE_LANG: es
+      MOODLE_TIMEZONE: America/Mazatlan
+      # Las usa moodle/init/10-aprovisionar.php (token del servicio y contraseña de los usuarios de prueba).
+      MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN}
+      MOODLE_DEMO_PASSWORD: ${MOODLE_DEMO_PASSWORD}
+    volumes:
+      - moodle-codigo:/var/www/moodle
+      - moodle-datos:/var/www/moodledata
+      # Configuración automática y datos de prueba: se ejecuta una vez, después de instalar Moodle.
+      - ./moodle/init:/docker-entrypoint-init.d:ro
+      # Ajustes de configuración de Moodle (acceso por la red interna).
+      - ./moodle/config:/etc/moodle/config.d:ro
+    networks:
+      - moodle-interna
+      - escuela
+
+  # ------------------------------------------------------------------------------------
+  # NODO: Servidor de Aplicaciones (nuevo). API Backend, Adaptador, su base de datos,
+  # el broker de mensajes y el servidor web de la app del tutor.
+  # ------------------------------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:4-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    ports:
+      # Solo la consola de administración, y solo desde esta máquina. El puerto AMQP (5672) NO se publica.
+      - "127.0.0.1:15672:15672"
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    networks:
+      - escuela
+
+  backend-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: escuela
+      POSTGRES_USER: escuela
+      POSTGRES_PASSWORD: ${BACKEND_DB_PASSWORD}
+    volumes:
+      - backend-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U escuela -d escuela"]
+      interval: 5s
+      retries: 20
+    networks:
+      - backend-interna
+
+  api-backend:
+    build: ./api-backend
+    restart: unless-stopped
+    depends_on:
+      backend-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      # Documentación del API (Swagger UI) en http://localhost:8081/q/swagger-ui — solo desde esta máquina.
+      - "127.0.0.1:8081:8081"
+    environment:
+      BACKEND_DB_URL: jdbc:postgresql://backend-db:5432/escuela
+      BACKEND_DB_USER: escuela
+      BACKEND_DB_PASSWORD: ${BACKEND_DB_PASSWORD}
+      MOODLE_URL_INTERNA: http://moodle:8080
+      MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      TUTOR_DEMO_PASSWORD: ${TUTOR_DEMO_PASSWORD}
+    volumes:
+      # Par de llaves RSA con el que se firman y verifican los tokens JWT.
+      - backend-llaves:/llaves
+    networks:
+      - backend-interna
+      - escuela
+
+  adaptador:
+    build: ./adaptador
+    restart: unless-stopped
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8082:8082"
+    environment:
+      MOODLE_URL_INTERNA: http://moodle:8080
+      MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      CONTROL_ESCOLAR_URL: http://control-escolar:8083
+      CONTROL_ESCOLAR_API_KEY: ${CONTROL_ESCOLAR_API_KEY}
+      ADAPTADOR_API_KEY: ${ADAPTADOR_API_KEY}
+      ADAPTADOR_INTERVALO: ${ADAPTADOR_INTERVALO:-60s}
+      ADAPTADOR_PERIODO: ${ADAPTADOR_PERIODO:-2026-2}
+    networks:
+      - escuela
+
+  app-tutor:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      - api-backend
+    ports:
+      # La app del tutor. Publicada en todas las interfaces para poder abrirla desde un celular
+      # de la misma red: http://IP-DE-ESTA-MAQUINA:8088
+      - "8088:80"
+    volumes:
+      - ./app-tutor/public:/usr/share/nginx/html:ro
+      - ./app-tutor/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - escuela
+
+  # ------------------------------------------------------------------------------------
+  # NODO: Servidor del Sistema de Control Escolar (existente, aquí SIMULADO).
+  # ------------------------------------------------------------------------------------
+  control-escolar-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: control_escolar
+      POSTGRES_USER: control
+      POSTGRES_PASSWORD: ${CONTROL_DB_PASSWORD}
+    volumes:
+      - control-escolar-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U control -d control_escolar"]
+      interval: 5s
+      retries: 20
+    networks:
+      - control-interna
+
+  control-escolar:
+    build: ./control-escolar
+    restart: unless-stopped
+    depends_on:
+      control-escolar-db:
+        condition: service_healthy
+    ports:
+      # Pantalla de consulta de Control Escolar: http://localhost:8083
+      - "127.0.0.1:8083:8083"
+    environment:
+      CONTROL_DB_URL: jdbc:postgresql://control-escolar-db:5432/control_escolar
+      CONTROL_DB_USER: control
+      CONTROL_DB_PASSWORD: ${CONTROL_DB_PASSWORD}
+      CONTROL_ESCOLAR_API_KEY: ${CONTROL_ESCOLAR_API_KEY}
+    networks:
+      - control-interna
+      - escuela
+
+networks:
+  escuela: {}            # comunicación entre nodos
+  moodle-interna:        # Moodle <-> su base de datos
+    internal: true
+  backend-interna:       # API Backend <-> su base de datos
+    internal: true
+  control-interna:       # Control Escolar <-> su base de datos
+    internal: true
+
+volumes:
+  moodle-db: {}
+  moodle-codigo: {}
+  moodle-datos: {}
+  rabbitmq: {}
+  backend-db: {}
+  backend-llaves: {}
+  control-escolar-db: {}

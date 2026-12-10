@@ -1,0 +1,20 @@
+# Secretos locales
+.env
+
+# Maven / Quarkus
+target/
+*.log
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+nbactions.xml
+nb-configuration.xml
+.classpath
+.project
+.settings/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
