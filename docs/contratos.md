@@ -3,14 +3,18 @@
 Formatos exactos de lo que viaja entre los componentes. Si un componente cambia por dentro pero
 respeta su contrato, los demás no se enteran.
 
-## 1. App del tutor ↔ API Backend (REST, síncrono)
+Todos los canales van sobre **TLS**: las direcciones son `https://` (o AMQPS para la mensajería) y el
+cliente verifica el certificado del servidor contra la CA interna. Ver
+[`arquitectura.md`](arquitectura.md#seguridad).
 
-Base: `/api`. Todo es JSON. Salvo el inicio de sesión, cada petición lleva
+## 1. App del tutor ↔ API Backend (REST sobre HTTPS, síncrono)
+
+Base: `https://<servidor>:8088/api`. Todo es JSON. Salvo el inicio de sesión, cada petición lleva
 `Authorization: Bearer <token JWT>`. Los errores regresan `{"error": "mensaje"}`.
 
 | Método y ruta | Rol | Qué hace | Respuestas |
 |---|---|---|---|
-| `POST /api/auth/login` | — | Inicia sesión | 200, 400, 401 |
+| `POST /api/auth/login` | — | Inicia sesión | 200, 400, 401, 429 |
 | `GET /api/hijos` | tutor | Hijos del tutor | 200 |
 | `GET /api/hijos/{alumnoId}/progreso` | tutor | Materias, tareas, entregas y calificaciones (consulta a Moodle) | 200, 403, 502 |
 | `POST /api/hijos/{alumnoId}/tareas/{tareaId}/aval` | tutor | Avala la entrega de una tarea | 201, 403, 404, 409, 502 |
@@ -23,7 +27,8 @@ Base: `/api`. Todo es JSON. Salvo el inicio de sesión, cada petición lleva
 
 Códigos: **401** sin sesión o token vencido · **403** el alumno no es hijo del tutor (o rol incorrecto) ·
 **409** la regla de negocio no lo permite (ya avalada, sin entregar, no requiere aval) ·
-**502** Moodle no respondió.
+**502** Moodle no respondió · **429** demasiados intentos fallidos de inicio de sesión: la respuesta
+trae el encabezado `Retry-After` con los segundos que faltan para poder volver a intentar.
 
 `alumnoId`, `tareaId`, `materiaId` y `profesorId` son los identificadores de Moodle.
 
@@ -89,9 +94,9 @@ data: {"tipo":"alerta","alerta":{"id":5,"alumnoId":7,"alumno":"Ana López Torres
 `latido` se manda cada 20 s para mantener abierta la conexión. `alerta.tipo` es `BAJA` (bajó 5 puntos
 o más) o `REPROBATORIA` (quedó debajo de 70).
 
-## 2. API Backend y Adaptador → Moodle (REST, síncrono)
+## 2. API Backend y Adaptador → Moodle (REST sobre HTTPS, síncrono)
 
-`POST http://moodle:8080/webservice/rest/server.php`, cuerpo `application/x-www-form-urlencoded` con
+`POST https://moodle:8080/webservice/rest/server.php`, cuerpo `application/x-www-form-urlencoded` con
 `wstoken`, `wsfunction`, `moodlewsrestformat=json` y los parámetros de la función. Las listas van como
 `nombre[0]`, `nombre[1]`… Moodle responde errores con HTTP 200 y `{"exception", "errorcode", "message"}`.
 
@@ -118,9 +123,9 @@ Convenciones acordadas con la escuela (se capturan en Moodle, no en nuestro sist
 - **Plazo para calificar** = campo *Recordarme calificar antes de* de la tarea; si está vacío, fecha de
   entrega + 5 días.
 
-## 3. Mensajes en RabbitMQ (AMQP, asíncrono)
+## 3. Mensajes en RabbitMQ (AMQP sobre TLS, asíncrono)
 
-Exchange **`escuela.direct`** (tipo *direct*, durable). Mensajes JSON en UTF-8, persistentes.
+Conexión AMQPS a `rabbitmq:5671` con usuario y contraseña. Exchange **`escuela.direct`** (tipo *direct*, durable). Mensajes JSON en UTF-8, persistentes.
 
 | Routing key | Quién publica | Colas que la reciben | Quién consume |
 |---|---|---|---|
@@ -163,9 +168,9 @@ Garantías: entrega **al menos una vez** (confirmación del productor + `ack` ma
 Por eso todos los consumidores son **idempotentes**: procesar dos veces el mismo mensaje deja el mismo
 resultado.
 
-## 4. Adaptador → Control Escolar (HTTP)
+## 4. Adaptador → Control Escolar (HTTPS)
 
-`POST http://control-escolar:8083/api/calificaciones` con `X-API-Key: <llave>`.
+`POST https://control-escolar:8083/api/calificaciones` con `X-API-Key: <llave>`.
 
 ```json
 { "matricula": "A2026001", "alumno": "Ana López Torres", "claveMateria": "MAT1A",
