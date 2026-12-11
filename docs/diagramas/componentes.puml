@@ -1,0 +1,85 @@
+@startuml componentes
+' Diagrama de componentes UML 2 de la prueba de concepto "Sistema Escuela".
+' Para generar la imagen: extensión PlantUML del editor, o https://www.plantuml.com/plantuml
+title Sistema Escuela — Diagrama de componentes (prueba de concepto)
+
+left to right direction
+skinparam componentStyle uml2
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam nodesep 45
+skinparam ranksep 85
+skinparam component {
+  BackgroundColor #F7F9FC
+  BorderColor #33475B
+}
+skinparam interface {
+  BackgroundColor #FFFFFF
+  BorderColor #33475B
+}
+skinparam database {
+  BackgroundColor #FFFFFF
+  BorderColor #33475B
+}
+skinparam package {
+  BorderColor #8A97A8
+  FontColor #33475B
+}
+
+package "Componentes nuevos" {
+  component "App del Tutor\n(cliente web móvil)" as App
+  component "API Backend Escolar" as Backend
+  component "Adaptador de Sincronización\nde Calificaciones" as Adaptador
+  component "Broker de mensajes\n(RabbitMQ)" as Broker
+  database "BD Backend\nEscolar" as BDBackend
+
+  interface "API REST Tutores\n(HTTP + JSON, JWT)" as IApi
+  interface "Alertas en tiempo real\n(Server-Sent Events)" as ISse
+  interface "Mensajería AMQP\n(exchange direct\nescuela.direct)" as IAmqp
+}
+
+package "Plataforma existente" {
+  component "Navegador web\n(alumnos y profesores)" as Navegador
+  component "Plataforma Moodle" as Moodle
+  database "BD Moodle" as BDMoodle
+
+  interface "Portal web\n(HTTP)" as IPortal
+  interface "Web Services Moodle\n(REST)" as IMoodle
+}
+
+package "Sistema externo existente" {
+  component "Sistema de\nControl Escolar" as Control <<legado>>
+  database "BD Control\nEscolar" as BDControl
+
+  interface "Registro de\ncalificaciones (HTTP)" as IControl
+}
+
+' ---------- Interfaces provistas (línea continua componente — interfaz) ----------
+IApi -- Backend
+ISse -- Backend
+IAmqp -- Broker
+IMoodle -- Moodle
+IPortal -- Moodle
+IControl -- Control
+
+' ---------- Interfaces requeridas (dependencia de uso) ----------
+App ..> IApi : <<usa>>\nsíncrona
+App ..> ISse : <<usa>>\nasíncrona
+Navegador ..> IPortal : <<usa>>\nsíncrona
+
+Backend ..> IMoodle : <<usa>> síncrona\n(tareas, entregas, calificaciones,\nmensajes, constancia del aval)
+Adaptador ..> IMoodle : <<usa>> síncrona, periódica\n(extracción de calificaciones)
+
+Adaptador ..> IAmqp : <<publica>> asíncrona\nrouting keys: calificaciones, capturas
+Adaptador ..> IAmqp : <<consume>>\ncola control-escolar.calificaciones
+Backend ..> IAmqp : <<consume>> asíncrona\ncolas backend.calificaciones\ny backend.capturas
+
+Adaptador ..> IControl : <<usa>> síncrona, con reintento\n(calificaciones ya traducidas)
+
+' ---------- Persistencia ----------
+Backend --> BDBackend : avales, mensajes, alertas,\ncapturas pendientes
+Moodle --> BDMoodle
+Control --> BDControl
+
+@enduml
