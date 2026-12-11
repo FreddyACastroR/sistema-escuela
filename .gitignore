@@ -1,6 +1,9 @@
 # Secretos locales
 .env
 
+# Certificado público de la CA interna: lo genera el contenedor "pki" en cada máquina
+certificados/
+
 # Maven / Quarkus
 target/
 *.log
