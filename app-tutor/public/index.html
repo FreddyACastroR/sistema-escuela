@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d4f91">
+  <title>App Escolar · Tutores</title>
+  <link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+
+  <!-- ====================== Inicio de sesión ====================== -->
+  <main id="vista-login" class="vista login">
+    <div class="login-caja">
+      <div class="marca">
+        <span class="marca-icono" aria-hidden="true">🎒</span>
+        <h1>App Escolar</h1>
+        <p>Seguimiento académico para tutores</p>
+      </div>
+      <form id="form-login" autocomplete="on">
+        <label for="correo">Correo</label>
+        <input id="correo" name="correo" type="email" inputmode="email" autocomplete="username" required>
+        <label for="clave">Contraseña</label>
+        <input id="clave" name="clave" type="password" autocomplete="current-password" required>
+        <p id="login-error" class="error" role="alert" hidden></p>
+        <button id="btn-login" type="submit" class="boton primario">Entrar</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- ====================== Tutor ====================== -->
+  <div id="vista-tutor" class="vista" hidden>
+    <header class="barra">
+      <div>
+        <strong id="tutor-nombre"></strong>
+        <span class="estado-canal" id="estado-canal" title="Canal de alertas en tiempo real">● sin conexión</span>
+      </div>
+      <button class="boton texto" data-accion="salir">Salir</button>
+    </header>
+
+    <nav id="hijos" class="hijos" aria-label="Hijos"></nav>
+
+    <main class="contenido">
+      <section id="pestana-progreso" class="pestana"></section>
+
+      <section id="pestana-mensajes" class="pestana" hidden>
+        <form id="form-mensaje" class="tarjeta">
+          <h2>Escribir a un profesor</h2>
+          <label for="msg-materia">Materia</label>
+          <select id="msg-materia" required></select>
+          <label for="msg-profesor">Profesor</label>
+          <select id="msg-profesor" required></select>
+          <label for="msg-texto">Mensaje</label>
+          <textarea id="msg-texto" rows="4" maxlength="1000" required placeholder="Escribe tu pregunta o mensaje"></textarea>
+          <p id="msg-aviso" class="aviso" role="status" hidden></p>
+          <button id="btn-enviar" type="submit" class="boton primario">Enviar</button>
+        </form>
+        <h2 class="titulo-lista">Mensajes enviados</h2>
+        <div id="lista-mensajes"></div>
+      </section>
+
+      <section id="pestana-alertas" class="pestana" hidden>
+        <div id="lista-alertas"></div>
+      </section>
+    </main>
+
+    <nav class="pestanas" aria-label="Secciones">
+      <button data-pestana="progreso" class="activa">📘<span>Progreso</span></button>
+      <button data-pestana="mensajes">✉️<span>Mensajes</span></button>
+      <button data-pestana="alertas">🔔<span>Alertas</span><b id="contador-alertas" class="contador" hidden>0</b></button>
+    </nav>
+  </div>
+
+  <!-- ====================== Dirección ====================== -->
+  <div id="vista-direccion" class="vista" hidden>
+    <header class="barra">
+      <div><strong id="direccion-nombre"></strong></div>
+      <button class="boton texto" data-accion="salir">Salir</button>
+    </header>
+    <main class="contenido ancho">
+      <h2>Calificaciones sin capturar a tiempo</h2>
+      <p class="nota">Tareas cuyo plazo de calificación ya venció y aún tienen entregas sin calificar.
+        Lo detecta el Adaptador en cada sincronización con Moodle.</p>
+      <div id="lista-capturas"></div>
+      <button class="boton" id="btn-actualizar-capturas">Actualizar</button>
+    </main>
+  </div>
+
+  <div id="avisos" class="avisos" aria-live="assertive"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
