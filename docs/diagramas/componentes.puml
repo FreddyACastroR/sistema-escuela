@@ -1,6 +1,7 @@
 @startuml componentes
 ' Diagrama de componentes UML 2 de la prueba de concepto "Sistema Escuela".
-' Para generar la imagen: extensión PlantUML del editor, o https://www.plantuml.com/plantuml
+' Para generar la imagen: extensión PlantUML del editor, o
+'   docker run --rm -v "$PWD/docs/diagramas:/data" plantuml/plantuml -tpng /data/componentes.puml
 title Sistema Escuela — Diagrama de componentes (prueba de concepto)
 
 left to right direction
@@ -26,17 +27,22 @@ skinparam package {
   BorderColor #8A97A8
   FontColor #33475B
 }
+skinparam note {
+  BackgroundColor #FFFDE7
+  BorderColor #8A97A8
+}
 
 package "Componentes nuevos" {
   component "App del Tutor\n(cliente web móvil)" as App
   component "API Backend Escolar" as Backend
   component "Adaptador de Sincronización\nde Calificaciones" as Adaptador
   component "Broker de mensajes\n(RabbitMQ)" as Broker
+  component "Autoridad certificadora\ninterna (CA)" as CA
   database "BD Backend\nEscolar" as BDBackend
 
-  interface "API REST Tutores\n(HTTP + JSON, JWT)" as IApi
-  interface "Alertas en tiempo real\n(Server-Sent Events)" as ISse
-  interface "Mensajería AMQP\n(exchange direct\nescuela.direct)" as IAmqp
+  interface "API REST Tutores\n(HTTPS + JSON, token JWT)" as IApi
+  interface "Alertas en tiempo real\n(Server-Sent Events\nsobre HTTPS, token JWT)" as ISse
+  interface "Mensajería AMQPS\n(exchange direct\nescuela.direct,\nusuario y contraseña)" as IAmqp
 }
 
 package "Plataforma existente" {
@@ -44,15 +50,15 @@ package "Plataforma existente" {
   component "Plataforma Moodle" as Moodle
   database "BD Moodle" as BDMoodle
 
-  interface "Portal web\n(HTTP)" as IPortal
-  interface "Web Services Moodle\n(REST)" as IMoodle
+  interface "Portal web\n(HTTPS, sesión de Moodle)" as IPortal
+  interface "Web Services Moodle\n(REST sobre HTTPS,\ntoken de servicio)" as IMoodle
 }
 
 package "Sistema externo existente" {
   component "Sistema de\nControl Escolar" as Control <<legado>>
   database "BD Control\nEscolar" as BDControl
 
-  interface "Registro de\ncalificaciones (HTTP)" as IControl
+  interface "Registro de calificaciones\n(HTTPS, llave de API)" as IControl
 }
 
 ' ---------- Interfaces provistas (línea continua componente — interfaz) ----------
@@ -64,22 +70,29 @@ IPortal -- Moodle
 IControl -- Control
 
 ' ---------- Interfaces requeridas (dependencia de uso) ----------
-App ..> IApi : <<usa>>\nsíncrona
-App ..> ISse : <<usa>>\nasíncrona
+App ..> IApi : (1) <<usa>>\nsíncrona
+App ..> ISse : (6) <<usa>>\nasíncrona
 Navegador ..> IPortal : <<usa>>\nsíncrona
 
-Backend ..> IMoodle : <<usa>> síncrona\n(tareas, entregas, calificaciones,\nmensajes, constancia del aval)
-Adaptador ..> IMoodle : <<usa>> síncrona, periódica\n(extracción de calificaciones)
+Backend ..> IMoodle : (2) <<usa>> síncrona\n(tareas, entregas, calificaciones,\nmensajes, constancia del aval)
+Adaptador ..> IMoodle : (3) <<usa>> síncrona, periódica\n(extracción de calificaciones)
 
-Adaptador ..> IAmqp : <<publica>> asíncrona\nrouting keys: calificaciones, capturas
-Adaptador ..> IAmqp : <<consume>>\ncola control-escolar.calificaciones
-Backend ..> IAmqp : <<consume>> asíncrona\ncolas backend.calificaciones\ny backend.capturas
+Adaptador ..> IAmqp : (4) (5) <<publica>> asíncrona\nrouting keys: calificaciones, capturas
+Adaptador ..> IAmqp : (4) <<consume>>\ncola control-escolar.calificaciones
+Backend ..> IAmqp : (5) <<consume>> asíncrona\ncolas backend.calificaciones\ny backend.capturas
 
-Adaptador ..> IControl : <<usa>> síncrona, con reintento\n(calificaciones ya traducidas)
+Adaptador ..> IControl : (4) <<usa>> síncrona, con reintento\n(calificaciones ya traducidas)
 
 ' ---------- Persistencia ----------
 Backend --> BDBackend : avales, mensajes, alertas,\ncapturas pendientes
 Moodle --> BDMoodle
 Control --> BDControl
+
+note bottom of CA
+  Emite el certificado TLS de cada componente
+  que provee una interfaz. Todas las interfaces de
+  este diagrama se usan sobre TLS 1.2 / 1.3, y quien
+  las usa verifica ese certificado contra la CA.
+end note
 
 @enduml
