@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import javax.net.ssl.SSLContext;
 
 /**
  * Operaciones de Moodle que usa el sistema, ya traducidas a objetos propios.
@@ -61,8 +62,8 @@ public class Moodle {
 
     private final MoodleCliente cliente;
 
-    public Moodle(String urlBase, String token) {
-        this.cliente = new MoodleCliente(urlBase, token, Duration.ofSeconds(20));
+    public Moodle(String urlBase, String token, SSLContext tls) {
+        this.cliente = new MoodleCliente(urlBase, token, Duration.ofSeconds(20), tls);
     }
 
     // ------------------------------------------------------------------------------------------

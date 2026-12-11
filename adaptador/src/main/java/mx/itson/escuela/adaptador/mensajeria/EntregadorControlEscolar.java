@@ -17,6 +17,7 @@ import mx.itson.escuela.adaptador.controlescolar.ControlEscolarCliente;
 import mx.itson.escuela.adaptador.controlescolar.ControlEscolarNoDisponible;
 import mx.itson.escuela.adaptador.controlescolar.RegistroControlEscolar;
 import mx.itson.escuela.adaptador.controlescolar.Traductor;
+import mx.itson.escuela.adaptador.seguridad.CanalSeguro;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
@@ -40,7 +41,7 @@ public class EntregadorControlEscolar {
     @ConfigProperty(name = "rabbitmq.host", defaultValue = "localhost")
     String host;
 
-    @ConfigProperty(name = "rabbitmq.port", defaultValue = "5672")
+    @ConfigProperty(name = "rabbitmq.port", defaultValue = "5671")
     int port;
 
     @ConfigProperty(name = "rabbitmq.username", defaultValue = "guest")
@@ -58,6 +59,9 @@ public class EntregadorControlEscolar {
 
     @Inject
     ObjectMapper json;
+
+    @Inject
+    CanalSeguro canalSeguro;
 
     private final AtomicLong entregadas = new AtomicLong();
     private final AtomicLong reintentos = new AtomicLong();
@@ -104,6 +108,9 @@ public class EntregadorControlEscolar {
         fabrica.setUsername(username);
         fabrica.setPassword(password);
         fabrica.setConnectionTimeout(5000);
+        // AMQPS: canal cifrado con TLS y certificado del broker verificado contra la CA interna.
+        fabrica.useSslProtocol(canalSeguro.contexto());
+        fabrica.enableHostnameVerification();
         // Si RabbitMQ se reinicia, el cliente se reconecta solo y vuelve a suscribir el consumidor.
         fabrica.setAutomaticRecoveryEnabled(true);
         fabrica.setNetworkRecoveryInterval(5000);
@@ -121,7 +128,7 @@ public class EntregadorControlEscolar {
                 (etiqueta, entrega) -> entregar(canal, entrega),
                 etiqueta -> { });
 
-        LOG.infof("Entregador conectado a RabbitMQ en %s:%d. Escuchando '%s'.", host, port, Topologia.COLA_CONTROL_ESCOLAR);
+        LOG.infof("Entregador conectado a RabbitMQ por AMQPS (TLS) en %s:%d. Escuchando '%s'.", host, port, Topologia.COLA_CONTROL_ESCOLAR);
     }
 
     private void entregar(Channel canal, Delivery entrega) throws IOException {

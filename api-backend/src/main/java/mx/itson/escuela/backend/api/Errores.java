@@ -13,20 +13,22 @@ public class Errores {
 
     @ServerExceptionMapper
     public Response errorDeNegocio(ErrorApi e) {
-        return respuesta(e.getEstado(), e.getMessage());
+        Response.ResponseBuilder respuesta = Response.status(e.getEstado())
+                .type(MediaType.APPLICATION_JSON)
+                .entity(new Dto.ErrorDto(e.getMessage()));
+        if (e.getReintentarEnSegundos() > 0) {
+            respuesta.header("Retry-After", e.getReintentarEnSegundos());
+        }
+        return respuesta.build();
     }
 
     /** Moodle no respondió o rechazó la llamada: 502 Bad Gateway (el problema está "detrás" del Backend). */
     @ServerExceptionMapper
     public Response errorDeMoodle(MoodleException e) {
         LOG.errorf("Fallo al llamar a Moodle [%s]: %s", e.getCodigo(), e.getMessage());
-        return respuesta(502, "Moodle no está disponible en este momento. Intenta de nuevo en unos minutos.");
-    }
-
-    private static Response respuesta(int estado, String mensaje) {
-        return Response.status(estado)
+        return Response.status(502)
                 .type(MediaType.APPLICATION_JSON)
-                .entity(new Dto.ErrorDto(mensaje))
+                .entity(new Dto.ErrorDto("Moodle no está disponible en este momento. Intenta de nuevo en unos minutos."))
                 .build();
     }
 }

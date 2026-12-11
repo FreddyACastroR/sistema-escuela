@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.function.Consumer;
 import mx.itson.escuela.backend.api.AlertasResource;
 import mx.itson.escuela.backend.modelo.Alerta;
+import mx.itson.escuela.backend.seguridad.CanalSeguro;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
@@ -36,7 +37,7 @@ public class ConsumidorEventos {
     @ConfigProperty(name = "rabbitmq.host", defaultValue = "localhost")
     String host;
 
-    @ConfigProperty(name = "rabbitmq.port", defaultValue = "5672")
+    @ConfigProperty(name = "rabbitmq.port", defaultValue = "5671")
     int port;
 
     @ConfigProperty(name = "rabbitmq.username", defaultValue = "guest")
@@ -53,6 +54,9 @@ public class ConsumidorEventos {
 
     @Inject
     ObjectMapper json;
+
+    @Inject
+    CanalSeguro canalSeguro;
 
     private volatile Connection conexion;
     private volatile boolean detenido;
@@ -99,6 +103,9 @@ public class ConsumidorEventos {
         fabrica.setUsername(username);
         fabrica.setPassword(password);
         fabrica.setConnectionTimeout(5000);
+        // AMQPS: canal cifrado con TLS y certificado del broker verificado contra la CA interna.
+        fabrica.useSslProtocol(canalSeguro.contexto());
+        fabrica.enableHostnameVerification();
         // Si RabbitMQ se reinicia, el cliente se reconecta solo y vuelve a suscribir los consumidores.
         fabrica.setAutomaticRecoveryEnabled(true);
         fabrica.setNetworkRecoveryInterval(5000);
@@ -118,7 +125,7 @@ public class ConsumidorEventos {
                 (etiqueta, entrega) -> atender(canal, entrega, this::alLlegarReporteDeCapturas),
                 etiqueta -> { });
 
-        LOG.infof("Conectado a RabbitMQ en %s:%d. Escuchando '%s' y '%s'.", host, port,
+        LOG.infof("Conectado a RabbitMQ por AMQPS (TLS) en %s:%d. Escuchando '%s' y '%s'.", host, port,
                 Topologia.COLA_BACKEND_CALIFICACIONES, Topologia.COLA_BACKEND_CAPTURAS);
     }
 

@@ -1,6 +1,7 @@
 package mx.itson.escuela.adaptador.controlescolar;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.io.IOException;
@@ -10,11 +11,17 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import mx.itson.escuela.adaptador.seguridad.CanalSeguro;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /**
- * Cliente HTTP del sistema de Control Escolar. Envía una calificación ya traducida a su formato.
- * Se identifica con una llave de API en el encabezado X-API-Key.
+ * Cliente HTTPS del sistema de Control Escolar. Envía una calificación ya traducida a su formato.
+ *
+ * Dos medidas en el mismo canal:
+ *   - TLS: la conexión va cifrada y solo se establece si Control Escolar presenta un certificado
+ *     firmado por la CA interna (el Adaptador sabe que le entrega al Control Escolar verdadero);
+ *   - llave de API en el encabezado X-API-Key: Control Escolar sabe que quien registra es el Adaptador.
+ *     La llave viaja dentro del canal cifrado.
  */
 @ApplicationScoped
 public class ControlEscolarCliente {
@@ -28,10 +35,20 @@ public class ControlEscolarCliente {
     @Inject
     ObjectMapper json;
 
-    private final HttpClient http = HttpClient.newBuilder()
-            .version(HttpClient.Version.HTTP_1_1)
-            .connectTimeout(Duration.ofSeconds(3))
-            .build();
+    @Inject
+    CanalSeguro canalSeguro;
+
+    private HttpClient http;
+
+    @PostConstruct
+    void iniciar() {
+        CanalSeguro.exigirHttps("control-escolar.url", url);
+        http = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(3))
+                .sslContext(canalSeguro.contexto())
+                .build();
+    }
 
     /**
      * @return estado que reporta Control Escolar: REGISTRADA, ACTUALIZADA o SIN_CAMBIOS
