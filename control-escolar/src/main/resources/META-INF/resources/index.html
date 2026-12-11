@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Control Escolar · Calificaciones recibidas</title>
+  <style>
+    body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; margin: 0; background: #eef0f3; color: #222; }
+    header { background: #37474f; color: #fff; padding: 14px 24px; }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    header p { margin: 2px 0 0; font-size: .85rem; opacity: .85; }
+    main { padding: 20px 24px; max-width: 1000px; margin: 0 auto; }
+    table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #cfd4da; }
+    th, td { padding: 8px 12px; border-bottom: 1px solid #e3e6ea; text-align: left; font-size: .92rem; }
+    th { background: #dfe3e8; font-size: .8rem; text-transform: uppercase; letter-spacing: .03em; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .baja { color: #b3261e; font-weight: 700; }
+    #estado { margin: 0 0 12px; font-size: .9rem; color: #555; }
+    .vacio { padding: 24px; text-align: center; color: #666; background: #fff; border: 1px solid #cfd4da; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Sistema de Control Escolar</h1>
+    <p>Calificaciones recibidas del Adaptador (escala 0 a 10). Esta pantalla se actualiza sola cada 5 segundos.</p>
+  </header>
+  <main>
+    <p id="estado">Cargando…</p>
+    <div id="tabla"></div>
+  </main>
+  <script src="kardex.js"></script>
+</body>
+</html>
