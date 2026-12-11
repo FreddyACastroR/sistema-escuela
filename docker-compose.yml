@@ -7,15 +7,43 @@
 # base de datos: solo la alcanza su propia aplicación. En particular, nuestros servicios NO pueden
 # llegar a la base de datos de Moodle; la única vía de integración es su API (Web Services).
 #
-#   Navegador (alumnos/profesores) --HTTP--> moodle :8080
-#   Navegador/celular (tutores)    --HTTP--> app-tutor :8088 --/api--> api-backend
-#   api-backend  --REST--> moodle            adaptador --REST--> moodle
-#   adaptador    --AMQP--> rabbitmq --AMQP--> api-backend (alertas, capturas)
-#                           rabbitmq --AMQP--> adaptador --HTTP--> control-escolar
+# TODOS los canales entre componentes van cifrados con TLS. Ningún puerto atiende en claro:
+#
+#   Navegador (alumnos/profesores) --HTTPS--> moodle :8080
+#   Navegador/celular (tutores)    --HTTPS--> app-tutor :8088 --HTTPS /api--> api-backend :8081
+#   api-backend  --HTTPS--> moodle            adaptador --HTTPS--> moodle
+#   adaptador    --AMQPS--> rabbitmq :5671 --AMQPS--> api-backend (alertas, capturas)
+#                           rabbitmq :5671 --AMQPS--> adaptador --HTTPS--> control-escolar :8083
+#
+# Los certificados los emite una autoridad certificadora (CA) interna: el contenedor "pki".
 # ======================================================================================
 name: sistema-escuela
 
 services:
+
+  # ------------------------------------------------------------------------------------
+  # Autoridad certificadora interna. Corre una vez antes que todo lo demás, sin red, y termina.
+  # Deja a cada servicio su certificado en un volumen propio (tls-<servicio>): ninguno ve la
+  # llave privada de otro, y la llave de la CA (volumen pki-ca) solo la ve este contenedor.
+  # ------------------------------------------------------------------------------------
+  pki:
+    build: ./pki
+    restart: "no"
+    network_mode: none
+    environment:
+      # Nombres o IP adicionales para los certificados (por ejemplo, para abrir la app desde un
+      # celular): TLS_NOMBRES_EXTRA=IP:192.168.1.50
+      TLS_NOMBRES_EXTRA: ${TLS_NOMBRES_EXTRA:-}
+    volumes:
+      - pki-ca:/pki/ca
+      - tls-moodle:/pki/moodle
+      - tls-app-tutor:/pki/app-tutor
+      - tls-api-backend:/pki/api-backend
+      - tls-adaptador:/pki/adaptador
+      - tls-control-escolar:/pki/control-escolar
+      - tls-rabbitmq:/pki/rabbitmq
+      # Certificado PÚBLICO de la CA, para instalarlo en el navegador (ver README).
+      - ./certificados:/exportar
 
   # ------------------------------------------------------------------------------------
   # NODO: Servidor Moodle (existente). Moodle real, sin modificar su código.
@@ -41,13 +69,19 @@ services:
     image: oksigenia/moodle:4.5          # Moodle 4.5 LTS
     restart: unless-stopped
     depends_on:
+      pki:
+        condition: service_completed_successfully
       moodle-db:
         condition: service_healthy
     ports:
       - "8080:8080"
     environment:
       # URL con la que alumnos y profesores abren Moodle en el navegador.
-      MOODLE_URL: http://localhost:8080
+      MOODLE_URL: https://localhost:8080
+      # HTTPS en el 8080. El puerto HTTP (8079) queda solo para la revisión de salud de la propia
+      # imagen, desde dentro del contenedor: no se publica y moodle/config lo cierra para los demás.
+      APACHE_HTTPS_PORT: "8080"
+      APACHE_HTTP_PORT: "8079"
       MOODLE_DB_HOST: moodle-db
       MOODLE_DB_PASSWORD: ${MOODLE_DB_PASSWORD}
       MOODLE_ADMIN_PASSWORD: ${MOODLE_ADMIN_PASSWORD}
@@ -61,9 +95,11 @@ services:
     volumes:
       - moodle-codigo:/var/www/moodle
       - moodle-datos:/var/www/moodledata
+      # Certificado TLS de Moodle (la imagen activa HTTPS cuando encuentra /certs/tls.crt y tls.key).
+      - tls-moodle:/certs:ro
       # Configuración automática y datos de prueba: se ejecuta una vez, después de instalar Moodle.
       - ./moodle/init:/docker-entrypoint-init.d:ro
-      # Ajustes de configuración de Moodle (acceso por la red interna).
+      # Ajustes de configuración de Moodle (solo HTTPS y acceso por la red interna).
       - ./moodle/config:/etc/moodle/config.d:ro
     networks:
       - moodle-interna
@@ -76,14 +112,21 @@ services:
   rabbitmq:
     image: rabbitmq:4-management
     restart: unless-stopped
+    depends_on:
+      pki:
+        condition: service_completed_successfully
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
     ports:
-      # Solo la consola de administración, y solo desde esta máquina. El puerto AMQP (5672) NO se publica.
-      - "127.0.0.1:15672:15672"
+      # Solo la consola de administración (HTTPS), y solo desde esta máquina.
+      # El puerto de mensajería (AMQPS 5671) NO se publica; el AMQP en claro (5672) ni siquiera se abre.
+      - "127.0.0.1:15671:15671"
     volumes:
       - rabbitmq:/var/lib/rabbitmq
+      - tls-rabbitmq:/tls:ro
+      - ./rabbitmq/20-tls.conf:/etc/rabbitmq/conf.d/20-tls.conf:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
@@ -112,26 +155,33 @@ services:
     build: ./api-backend
     restart: unless-stopped
     depends_on:
+      pki:
+        condition: service_completed_successfully
       backend-db:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
     ports:
-      # Documentación del API (Swagger UI) en http://localhost:8081/q/swagger-ui — solo desde esta máquina.
+      # Documentación del API (Swagger UI) en https://localhost:8081/q/swagger-ui — solo desde esta máquina.
       - "127.0.0.1:8081:8081"
     environment:
       BACKEND_DB_URL: jdbc:postgresql://backend-db:5432/escuela
       BACKEND_DB_USER: escuela
       BACKEND_DB_PASSWORD: ${BACKEND_DB_PASSWORD}
-      MOODLE_URL_INTERNA: http://moodle:8080
+      MOODLE_URL_INTERNA: https://moodle:8080
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN}
       RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5671"
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       TUTOR_DEMO_PASSWORD: ${TUTOR_DEMO_PASSWORD}
+      LOGIN_MAX_INTENTOS: ${LOGIN_MAX_INTENTOS:-5}
+      LOGIN_BLOQUEO_MINUTOS: ${LOGIN_BLOQUEO_MINUTOS:-15}
     volumes:
       # Par de llaves RSA con el que se firman y verifican los tokens JWT.
       - backend-llaves:/llaves
+      # Certificado TLS del servicio y certificado de la CA en la que confía.
+      - tls-api-backend:/tls:ro
     networks:
       - backend-interna
       - escuela
@@ -140,21 +190,26 @@ services:
     build: ./adaptador
     restart: unless-stopped
     depends_on:
+      pki:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
     ports:
       - "127.0.0.1:8082:8082"
     environment:
-      MOODLE_URL_INTERNA: http://moodle:8080
+      MOODLE_URL_INTERNA: https://moodle:8080
       MOODLE_WS_TOKEN: ${MOODLE_WS_TOKEN}
       RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5671"
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-      CONTROL_ESCOLAR_URL: http://control-escolar:8083
+      CONTROL_ESCOLAR_URL: https://control-escolar:8083
       CONTROL_ESCOLAR_API_KEY: ${CONTROL_ESCOLAR_API_KEY}
       ADAPTADOR_API_KEY: ${ADAPTADOR_API_KEY}
       ADAPTADOR_INTERVALO: ${ADAPTADOR_INTERVALO:-60s}
       ADAPTADOR_PERIODO: ${ADAPTADOR_PERIODO:-2026-2}
+    volumes:
+      - tls-adaptador:/tls:ro
     networks:
       - escuela
 
@@ -162,14 +217,18 @@ services:
     image: nginx:1.27-alpine
     restart: unless-stopped
     depends_on:
-      - api-backend
+      pki:
+        condition: service_completed_successfully
+      api-backend:
+        condition: service_started
     ports:
-      # La app del tutor. Publicada en todas las interfaces para poder abrirla desde un celular
-      # de la misma red: http://IP-DE-ESTA-MAQUINA:8088
-      - "8088:80"
+      # La app del tutor (HTTPS). Publicada en todas las interfaces para poder abrirla desde un
+      # celular de la misma red: https://IP-DE-ESTA-MAQUINA:8088
+      - "8088:8088"
     volumes:
       - ./app-tutor/public:/usr/share/nginx/html:ro
       - ./app-tutor/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - tls-app-tutor:/tls:ro
     networks:
       - escuela
 
@@ -196,22 +255,26 @@ services:
     build: ./control-escolar
     restart: unless-stopped
     depends_on:
+      pki:
+        condition: service_completed_successfully
       control-escolar-db:
         condition: service_healthy
     ports:
-      # Pantalla de consulta de Control Escolar: http://localhost:8083
+      # Pantalla de consulta de Control Escolar: https://localhost:8083
       - "127.0.0.1:8083:8083"
     environment:
       CONTROL_DB_URL: jdbc:postgresql://control-escolar-db:5432/control_escolar
       CONTROL_DB_USER: control
       CONTROL_DB_PASSWORD: ${CONTROL_DB_PASSWORD}
       CONTROL_ESCOLAR_API_KEY: ${CONTROL_ESCOLAR_API_KEY}
+    volumes:
+      - tls-control-escolar:/tls:ro
     networks:
       - control-interna
       - escuela
 
 networks:
-  escuela: {}            # comunicación entre nodos
+  escuela: {}            # comunicación entre nodos (todo lo que viaja por aquí va con TLS)
   moodle-interna:        # Moodle <-> su base de datos
     internal: true
   backend-interna:       # API Backend <-> su base de datos
@@ -227,3 +290,11 @@ volumes:
   backend-db: {}
   backend-llaves: {}
   control-escolar-db: {}
+  # Infraestructura de llaves (PKI)
+  pki-ca: {}               # llave privada y certificado de la CA: solo lo monta "pki"
+  tls-moodle: {}
+  tls-app-tutor: {}
+  tls-api-backend: {}
+  tls-adaptador: {}
+  tls-control-escolar: {}
+  tls-rabbitmq: {}

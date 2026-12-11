@@ -9,6 +9,7 @@ import io.quarkus.runtime.ShutdownEvent;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
+import mx.itson.escuela.adaptador.seguridad.CanalSeguro;
 import java.util.Date;
 import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -30,7 +31,7 @@ public class PublicadorEventos {
     @ConfigProperty(name = "rabbitmq.host", defaultValue = "localhost")
     String host;
 
-    @ConfigProperty(name = "rabbitmq.port", defaultValue = "5672")
+    @ConfigProperty(name = "rabbitmq.port", defaultValue = "5671")
     int port;
 
     @ConfigProperty(name = "rabbitmq.username", defaultValue = "guest")
@@ -41,6 +42,9 @@ public class PublicadorEventos {
 
     @Inject
     ObjectMapper json;
+
+    @Inject
+    CanalSeguro canalSeguro;
 
     private Connection conexion;
     private Channel canal;
@@ -92,6 +96,10 @@ public class PublicadorEventos {
         fabrica.setUsername(username);
         fabrica.setPassword(password);
         fabrica.setConnectionTimeout(5000);
+        // AMQPS: el canal con RabbitMQ va cifrado con TLS y el cliente verifica que el certificado del
+        // broker esté firmado por la CA interna y corresponda al nombre al que se conecta.
+        fabrica.useSslProtocol(canalSeguro.contexto());
+        fabrica.enableHostnameVerification();
         // La reconexión la hacemos nosotros en la siguiente publicación.
         fabrica.setAutomaticRecoveryEnabled(false);
 
@@ -99,7 +107,7 @@ public class PublicadorEventos {
         canal = conexion.createChannel();
         Topologia.declarar(canal);
         canal.confirmSelect();
-        LOG.infof("Publicador conectado a RabbitMQ en %s:%d (exchange '%s', tipo direct)", host, port, Topologia.EXCHANGE);
+        LOG.infof("Publicador conectado a RabbitMQ por AMQPS (TLS) en %s:%d (exchange '%s', tipo direct)", host, port, Topologia.EXCHANGE);
     }
 
     private void cerrar() {

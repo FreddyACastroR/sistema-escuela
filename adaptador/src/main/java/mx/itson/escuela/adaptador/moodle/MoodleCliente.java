@@ -12,11 +12,16 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
 import java.util.StringJoiner;
+import javax.net.ssl.SSLContext;
 
 /**
- * Cliente de bajo nivel de los Web Services de Moodle (protocolo REST).
+ * Cliente de bajo nivel de los Web Services de Moodle (protocolo REST sobre HTTPS).
  *
  * COMUNICACIÓN SÍNCRONA (petición/respuesta): quien llama se queda esperando la respuesta de Moodle.
+ *
+ * CANAL CIFRADO: la conexión es TLS y solo se establece si Moodle presenta un certificado firmado
+ * por la CA interna y emitido para el nombre al que se llama. El token viaja en el cuerpo del POST
+ * (nunca en la URL), es decir, dentro del canal cifrado.
  *
  * Moodle expone un solo punto de entrada, /webservice/rest/server.php, y recibe por POST:
  *   wstoken            -> token del usuario de servicio (identifica y autoriza a quien llama)
@@ -37,7 +42,7 @@ public class MoodleCliente {
     private final HttpClient http;
     private final ObjectMapper json = new ObjectMapper();
 
-    public MoodleCliente(String urlBase, String token, Duration tiempoEspera) {
+    public MoodleCliente(String urlBase, String token, Duration tiempoEspera, SSLContext tls) {
         this.urlBase = urlBase.endsWith("/") ? urlBase.substring(0, urlBase.length() - 1) : urlBase;
         this.token = token;
         this.tiempoEspera = tiempoEspera;
@@ -45,6 +50,7 @@ public class MoodleCliente {
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
+                .sslContext(tls)
                 .build();
     }
 
