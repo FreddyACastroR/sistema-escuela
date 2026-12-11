@@ -1,0 +1,87 @@
+@startuml despliegue
+' Diagrama de despliegue UML 2 de la prueba de concepto "Sistema Escuela".
+title Sistema Escuela — Diagrama de despliegue (prueba de concepto)
+
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 12
+skinparam linetype polyline
+skinparam nodesep 50
+skinparam ranksep 80
+skinparam node {
+  BackgroundColor #F7F9FC
+  BorderColor #33475B
+}
+skinparam artifact {
+  BackgroundColor #FFFFFF
+  BorderColor #33475B
+}
+skinparam database {
+  BackgroundColor #FFFFFF
+  BorderColor #33475B
+}
+
+node "Dispositivo del tutor\n(celular o PC)" <<device>> as DTutor {
+  node "Navegador web" <<executionEnvironment>> as NavTutor {
+    artifact "App Escolar\n(index.html, app.js)" as AApp
+  }
+}
+
+node "PC / Laptop\n(alumnos y profesores)" <<device>> as DPc {
+  node "Navegador web" <<executionEnvironment>> as NavPc
+}
+
+node "Servidor de Aplicaciones" <<device>> as SApp {
+  node "nginx 1.27" <<executionEnvironment>> as CNginx {
+    artifact "app-tutor\n(archivos estáticos)" as AEstaticos
+  }
+  node "JVM 17 + Quarkus" <<executionEnvironment>> as CBackend {
+    artifact "api-backend.jar" as ABackend
+  }
+  node "JVM 17 + Quarkus" <<executionEnvironment>> as CAdaptador {
+    artifact "adaptador.jar" as AAdaptador
+  }
+  node "RabbitMQ 4" <<executionEnvironment>> as CRabbit {
+    artifact "exchange escuela.direct\n+ 3 colas durables" as ACola
+  }
+  database "PostgreSQL 17\nBD Backend Escolar" as DBBackend
+}
+
+node "Servidor Moodle\n(existente)" <<device>> as SMoodle {
+  node "Apache + PHP 8.3" <<executionEnvironment>> as CMoodle {
+    artifact "Moodle 4.5 LTS" as AMoodle
+  }
+  database "MariaDB 11.4\nBD Moodle" as DBMoodle
+}
+
+node "Servidor de Control Escolar\n(existente, en la escuela)" <<device>> as SControl {
+  node "JVM 17 + Quarkus" <<executionEnvironment>> as CControl {
+    artifact "control-escolar.jar\n(simulado)" as AControl
+  }
+  database "PostgreSQL 17\nBD Control Escolar" as DBControl
+}
+
+' ---------- Rutas de comunicación ----------
+NavTutor -- CNginx : <<HTTP>> puerto 8088\nREST + Server-Sent Events
+NavPc -- CMoodle : <<HTTP>> puerto 8080
+
+CNginx -- CBackend : <<HTTP>> puerto 8081\n(proxy de /api)
+CBackend -- DBBackend : <<TCP>> JDBC 5432
+CBackend -- CRabbit : <<AMQP>> puerto 5672\n(consume)
+CAdaptador -- CRabbit : <<AMQP>> puerto 5672\n(publica y consume)
+
+CBackend -- CMoodle : <<HTTP>> REST\nWeb Services, token
+CAdaptador -- CMoodle : <<HTTP>> REST\nWeb Services, token
+CMoodle -- DBMoodle : <<TCP>> 3306
+
+CAdaptador -- CControl : <<HTTP>> puerto 8083\nllave de API
+CControl -- DBControl : <<TCP>> JDBC 5432
+
+note bottom of SApp
+  En la prueba de concepto los tres servidores se simulan
+  en una sola computadora con Docker Compose: cada entorno de
+  ejecución es un contenedor y cada base de datos está en una
+  red interna a la que solo llega su aplicación.
+end note
+
+@enduml
